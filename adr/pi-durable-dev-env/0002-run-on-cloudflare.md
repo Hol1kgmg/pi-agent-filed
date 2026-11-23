@@ -43,7 +43,7 @@ Worker と DO で Harness を動かし、ツールの実行を Cloudflare Contai
 - pi は 1.5 に上げる。コンテナ DO は touka の `server/src/sandbox/`（`container.ts`、`connection.ts`、`env.ts`、`checkpoint.ts`、`image.ts`）と `sandbox.Dockerfile` を写して作り、ツールは pi の `createCodingTools()` をそのまま使う
 - セッション DO はコンテキスト DB を直接開かず、リポジトリ DO の RPC をホスト側のツールから呼ぶ。どの目標の行を見せるかはリポジトリ DO が決める
 - 入口は Slack にする。要求は署名で検証し、許可したユーザー ID からのものだけを受け付ける。通知は PO がスレッドで開発者にメンションして行う。検証用に、Bearer トークンで認証する Webhook も置く
-- コンテナの外向きの接続は制限しない。GitHub（`github.com`、`api.github.com`、`codeload.github.com`）への要求にだけ、Egress Worker が GitHub App のインストールトークンを差し込む。トークンは Egress Worker が App の秘密鍵からその場で発行し、作業リポジトリと `contents` / `pull_requests` の書き込みに絞る（1 時間で失効する）。App は作業リポジトリにだけインストールし、`workflows` の権限を持たせない
+- コンテナの外向きの接続は制限しない。GitHub（`github.com`、`api.github.com`、`codeload.github.com`）への要求にだけ、Egress Worker が GitHub App のインストールトークンを差し込む。トークンは Egress Worker が App の秘密鍵からその場で発行し、目標の作業リポジトリ（PO がスレッドから決める）と `contents` / `pull_requests` の書き込みに絞る（1 時間で失効する）。App は作業リポジトリにだけインストールし、`workflows` の権限を持たせない
 - PR は GitHub の REST API を curl で呼んで作る。差し込み方式では `gh` の GraphQL が認証されないため
 - 開発は `wrangler dev`（Miniflare と手元の Docker）で始め、そのあとデプロイする
 - チーム内のブランチは GitHub に push せず、snapshot で残す

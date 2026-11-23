@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Duplex } from "./connection";
 import { startupOptions, TRUST_ENV } from "./image";
 import { serial } from "../serial";
+import { findInstallation, type Repository } from "./egress";
 
 /** Internal binding only: do not expose this DO's RPC through a public HTTP route. */
 export class Workspace extends DurableObject<Env> {
@@ -17,9 +18,7 @@ export class Workspace extends DurableObject<Env> {
         container.start(startupOptions(container.images.base!, snapshot));
       }
       // Intercepts last until the container stops, so they are registered again every time.
-      const egress = (this.ctx.exports as unknown as Record<string, (init: object) => Fetcher>).Egress!({});
-      await container.interceptOutboundHttps("*", egress);
-      await container.interceptOutboundHttp("*", egress);
+      await this.intercept(await this.ctx.storage.get<Repository>("repository"));
       await (await container.exec(["mkdir", "-p", "/workspace"])).exitCode;
       const daemon = await container.exec(["pi-env", "serve", "--token", token], {
         cwd: "/workspace",
@@ -30,6 +29,27 @@ export class Workspace extends DurableObject<Env> {
       });
       return { stdin: daemon.stdin!, stdout: daemon.stdout! };
     });
+  }
+
+  /** Fixes the goal's work repository, the only one the container's GitHub requests get a token for. */
+  setRepository(repository: string): Promise<void> {
+    return this.exclusive(async () => {
+      const current = await this.ctx.storage.get<Repository>("repository");
+      if (current && current.repository.toLowerCase() !== repository.toLowerCase())
+        throw new Error(`This goal already works on ${current.repository}; start a new thread for ${repository}`);
+      // Looked up again for the same repository too: a reinstalled App has a new installation id.
+      const found = await findInstallation(this.env, current?.repository ?? repository);
+      await this.ctx.storage.put("repository", found);
+      if (this.ctx.container?.running) await this.intercept(found);
+    });
+  }
+
+  private async intercept(repository: Repository | undefined): Promise<void> {
+    const container = this.ctx.container;
+    if (!container) throw new Error("sandbox_unconfigured");
+    const egress = (this.ctx.exports as unknown as Record<string, (init: { props?: Repository }) => Fetcher>).Egress!({ props: repository });
+    await container.interceptOutboundHttps("*", egress);
+    await container.interceptOutboundHttp("*", egress);
   }
 
   /** False when the container is not running: its files are already the last snapshot's, or lost with it. */

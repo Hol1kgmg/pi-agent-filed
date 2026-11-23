@@ -62,8 +62,8 @@ flowchart LR
 git clone git@github.com:Hol1kgmg/pi-agent-filed.git
 cd pi-agent-filed
 # Slack App を作り、ワークスペースに入れる
-# GitHub App を作り（Contents と Pull requests の Read and write だけ）、作業リポジトリにだけインストールする
-# Worker の secret に Workers AI の権限だけの Cloudflare API トークンとアカウント ID、GitHub App の ID と秘密鍵とインストール ID、
+# GitHub App を作る（Contents と Pull requests の Read and write だけ）
+# Worker の secret に Workers AI の権限だけの Cloudflare API トークンとアカウント ID、GitHub App の ID と秘密鍵、
 #   Slack の署名シークレットと bot トークン、許可する Slack のユーザー ID を登録する
 # デプロイする
 ```
@@ -71,13 +71,14 @@ cd pi-agent-filed
 作業リポジトリごとに一度:
 
 ```sh
-# agents/my-app/ に指示とガードの設定を置いてコミットし、デプロイする
+# GitHub App を作業リポジトリにインストールする（secret の登録とデプロイはし直さない）
 ```
 
 目標ごと:
 
-1. Slack で PO にメンションしてスレッドを始め、作業リポジトリと目標を書く
-2. スレッドで PO と対話して目標を決める。あとはメンションを待ち、MVP をプレビュー URL で確認し、最終 PR をレビューする
+1. Slack で PO にメンションしてスレッドを始め、作業リポジトリ（`owner/repo`）と目標を書く。PO が `set_repository` でリポジトリを決め、トークンはそのリポジトリだけに絞られる
+2. スレッドで PO と対話して目標を決める。PO の作業中にメンションすると、次の run で答える（follow-up）。本文を `!` で始めると、作業中の run に割り込む（steer）
+3. あとはメンションを待ち、MVP をプレビュー URL で確認し、最終 PR をレビューする
 
 具体的なコマンドは roadmap.md の M11、M13、M14 で決める。
 

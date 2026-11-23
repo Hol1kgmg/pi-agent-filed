@@ -16,5 +16,6 @@ export function sandbox(env: Env, goal: () => string) {
         shellEnv: { ...TRUST_ENV },
       }),
     checkpoint: () => stub().checkpoint(),
+    setRepository: (repository: string) => stub().setRepository(repository),
   };
 }

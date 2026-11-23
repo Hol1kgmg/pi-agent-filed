@@ -46,15 +46,17 @@ async function slack(request: Request, env: Env): Promise<Response> {
   const thread = { channel: event.channel, ts: event.thread_ts ?? event.ts };
   const goal = `${thread.channel}-${thread.ts.replace(".", "_")}`;
   // Slack escapes only these three; &amp; goes last so "&amp;lt;" stays "&lt;".
-  const input = (event.text ?? "")
+  const text = (event.text ?? "")
     .replace(/<@[A-Z0-9]+>/g, "")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&")
     .trim();
+  const steer = text.startsWith("!");
+  const input = steer ? text.slice(1).trim() : text;
   if (input === "") return new Response(null, { status: 200 });
   // Slack resends an event it got no 200 for within 3 seconds with the same event_id, which the submission dedupes.
-  await env.SESSIONS.getByName(goal).submit(goal, payload.event_id, input, thread);
+  await env.SESSIONS.getByName(goal).submit(goal, payload.event_id, input, steer ? "steer" : "followUp", { thread, user: event.user });
   return new Response(null, { status: 200 });
 }
 
@@ -67,10 +69,14 @@ export default {
     const session = env.SESSIONS.getByName(goal);
 
     if (request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { requestId?: unknown; input?: unknown } | null;
-      if (typeof body?.requestId !== "string" || typeof body.input !== "string" || body.input === "")
-        return new Response("body must be {requestId, input}", { status: 400 });
-      return Response.json(await session.submit(goal, body.requestId, body.input), { status: 202 });
+      const body = (await request.json().catch(() => null)) as { requestId?: unknown; input?: unknown; whenBusy?: unknown } | null;
+      const whenBusy = body?.whenBusy ?? "followUp";
+      if (
+        typeof body?.requestId !== "string" || typeof body.input !== "string" || body.input === "" ||
+        (whenBusy !== "steer" && whenBusy !== "followUp")
+      )
+        return new Response('body must be {requestId, input, whenBusy?: "steer" | "followUp"}', { status: 400 });
+      return Response.json(await session.submit(goal, body.requestId, body.input, whenBusy), { status: 202 });
     }
     if (request.method === "GET") return Response.json(await session.show(30));
     return new Response("method not allowed", { status: 405 });

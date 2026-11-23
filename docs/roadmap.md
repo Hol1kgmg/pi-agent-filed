@@ -53,7 +53,7 @@ Cloudflare の Durable Object（DO）で [pi-durable](https://github.com/earendi
 | M4 | 単体コーディングエージェント | M11 に統合した（ExecutionEnv を自作せず、touka の実行環境の層を写すため） | — | ガードの方針と `agents/<repo>/` の形式は M5 に移す | 統合 |
 | M13 | Slack の入口 | Slack App を作り、Events API を Worker で受ける。ローカルでは `cloudflared` のトンネル経由で受ける | スレッドで PO と対話できる。1 スレッドが 1 つのセッション DO に対応する。署名が不正な要求と、許可していないユーザーの要求を拒否する。ACK を 3 秒以内に返し、モデルの処理は DO で進める | submission を保存してから ACK する手順、スレッドへの返信を再送するか（touka の outbox を写すか）、Webhook の入口を残すか、Slack App の manifest（touka の `trigger-slack` を参考にする） | 完了 |
 | M14 | デプロイ | Worker、DO、コンテナをデプロイし、secret を登録する | ADR 0002 の Verification のうち、資格情報、再開、snapshot の項目をデプロイ先で満たす | デプロイの手順、コンテナの大きさと `sleepAfter`、snapshot の期限（30 日）の確認、Slack の Request URL の切り替え | 完了 |
-| M5 | PO エージェント | PO 用の instructions と、ガードの設定 | Slack のスレッドで対話でき、実行中の steer / follow-up を受け付ける。開発者の確認が必要になったら、スレッドでメンションする。`beforeTool` で危険なコマンドを止められる | PO の責務、目標の決め方、メンションする条件、ガードの方針と `agents/<repo>/` の形式。follow-up を受け付けると 1 回の run で複数の input が完了するので、返信は input 単位ではなく run 単位にする。スレッドに書かれた作業リポジトリを PO が clone すること。いまは `GITHUB_REPOSITORY` の 1 つに固定されているので、インストールされたリポジトリならどれでも扱えるようにし、トークンは目標のリポジトリだけに絞る | 未着手 |
+| M5 | PO エージェント | PO 用の instructions と、ガードの設定 | Slack のスレッドで対話でき、実行中の steer / follow-up を受け付ける。開発者の確認が必要になったら、スレッドでメンションする。`beforeTool` で危険なコマンドを止められる | PO の責務、目標の決め方、メンションする条件、ガードの方針と `agents/<repo>/` の形式。follow-up を受け付けると 1 回の run で複数の input が完了するので、返信は input 単位ではなく run 単位にする。スレッドに書かれた作業リポジトリを PO が clone すること。いまは `GITHUB_REPOSITORY` の 1 つに固定されているので、インストールされたリポジトリならどれでも扱えるようにし、トークンは目標のリポジトリだけに絞る | 完了 |
 | M6 | サブエージェント | spec / design / impl / test / review のサブエージェント。作業の単位ごとに新しい子会話で起動する | PO から spawn・指示・停止・一覧ができ、結果が PO に報告される。サブエージェントの会話が作業の単位を越えて続かない。DO の eviction のあと、実行中のサブエージェントが同じ子会話で再開する | 役割ごとのモデル・ツール、基本の指示の置き場所（本体に置き、`agents/<repo>/` にはリポジトリ固有の追記だけを置く想定）、サブエージェントの再帰を禁止するか、作業の単位の区切り方。各役割の視点や手順は後から整備する | 未着手 |
 | M12 | コンテキスト DB | リポジトリ DO のコンテキスト DB と、それを RPC で読み書きするホスト側のツール | エージェントが必要な情報をツールで取得できる。2 つの目標のセッション DO から同時に書け、`goal_id` で区別できる。目標を終えても残る | テーブルの設計（知識・判断・タスク・目標）、セッション DB との関係、git に残す仕様の文書との分担。リポジトリの開発環境を用意した手順を「知識」として残し、次の目標で使う | 未着手 |
 | M7 | エージェント間連携 | 仕様 → 設計 → 実装・テスト → レビューを回し、MVP の確認を経て最終 PR を作る | 1 つの目標が最終 PR まで通る。チーム内の PR はコンテナの中のブランチで目標ブランチにマージされる。MVP をプレビュー URL で確認でき、認証を通らないと届かない。最終 PR は REST API で作る | 成果物の受け渡し（コンテキスト DB / `/workspace` のファイル / `defineDoc`）、チーム内の PR とレビューの記録の形、プレビュー URL の作り方（Worker のルートからコンテナのポートへ転送する）と認証の方式（期限付きの署名 URL か Access か） | 未着手 |
@@ -118,13 +118,13 @@ Cloudflare の Durable Object（DO）で [pi-durable](https://github.com/earendi
 
 - `POST /slack/events`（`src/index.ts`）: 署名（`v0:{timestamp}:{body}` の HMAC-SHA256）と 5 分以内の timestamp を確かめ、`app_mention` だけを受け付ける。`SLACK_ALLOWED_USERS` にないユーザーと bot の投稿は捨てる。スレッドの中でもメンションが要る（`message.channels` を購読すると、スレッドとセッションの対応を毎回確かめることになるため）。Bearer トークンの Webhook は検証用に残した
 - 目標の ID は `<channel>-<thread_ts>`（`.` は `_`）。submission を保存してから 200 を返す。`requestId` は Slack の `event_id` で、Slack の再送は pi-durable が同じ submission にまとめる
-- 返信: `GenerationTask` の `afterResponse` で、`stopReason` が `stop` / `length` / `error` の応答を `chat.postMessage`（`markdown_text`）でスレッドに送る。pi-durable に run の完了を知らせる DO 側のコールバックはなく、`afterRun` は失敗した run で呼ばれないため。モデルの失敗もスレッドに出る。touka の outbox は写さず、送信の失敗はログに出すだけ。PO に返信のツールを持たせる方式は、モデルが呼び忘れると返信が来ないので採らなかった
+- 返信: `GenerationTask` の `afterRun` で、run の最後の回答を `chat.postMessage`（`markdown_text`）でスレッドに送る（回答ごとではなく run ごと。steer で入力が重なっても 1 回だけ返す）。`stopReason` が `length` の応答も pi-durable では回答として扱われるので、ここで送られる。`afterRun` は失敗した run では呼ばれないため、`stopReason` が `error` の応答だけは `afterResponse` で送る。モデルの失敗もスレッドに出る。touka の outbox は写さず、送信の失敗はログに出すだけ。PO に返信のツールを持たせる方式は、モデルが呼び忘れると返信が来ないので採らなかった
 - Slack App は `worker/slack-manifest.yaml`（`app_mentions:read` と `chat:write`）から作る。ローカルでは `just tunnel`（cloudflared の Quick Tunnel）の URL を Request URL にする
 - 確認結果（`wrangler dev`）
   - 自分で署名した要求で、`url_verification` に challenge を返すこと、署名が不正な要求と 5 分より古い timestamp を 401 で拒否すること、許可していないユーザーのメンションがセッションに入らないことを確かめた
   - Slack でメンションすると PO が `bash` でコンテナを確かめ、スレッドに返信した。Markdown も崩れずに表示された。同じスレッドの 2 回目のメンションは同じセッション DO に入り、`/workspace/slack.txt` を作って、1 回目の内容を答えた
 - 既知の問題: Quick Tunnel の URL は、cloudflared が動いていても DNS から消えることがある。Slack の要求が届かないときは `just tunnel` を起動し直し、Request URL を貼り直す
-- 既知の問題: 復旧で `afterResponse` が呼び直されると、同じ応答が 2 回送られうる。重なりが目立ったら、送った応答の receipt を DO に残す
+- 既知の問題: 復旧で `afterRun` が呼び直されると、同じ応答が 2 回送られうる。重なりが目立ったら、送った応答の receipt を DO に残す
 ### M14 デプロイ
 
 - `just deploy`（`wrangler deploy`）でイメージをビルドしてプッシュし、Worker、DO、コンテナを配る。secret は `just secrets`（`wrangler secret bulk worker/.dev.vars`）で登録する。ログは `just tail` で見る
@@ -140,6 +140,19 @@ Cloudflare の Durable Object（DO）で [pi-durable](https://github.com/earendi
 - snapshot の保存（`Workspace.checkpoint` の RPC）は、clone したあとの 1 件で約 6.8 秒（`wallTimeMs` 6834）だった。ツールを実行するたびにこの時間が足される。遅さが問題になったら、保存をファイルが変わったときや run の終わりにまとめる
 - snapshot の期限は、ドキュメントでは作成か最後に戻したときから 30 日。デプロイ先では確かめていない。料金は snapshot が小さいため測っていない
 - 既知の問題: 戻すのにかかる時間は測っていない。目標が 30 日より長く止まると、snapshot が切れて `/workspace` を失う（M8 で扱う）
+
+### M5 PO エージェント
+
+- 返信: run が答えたとき（`answer`）と打ち切られたとき（`terminate`）に、`afterRun` で 1 回だけ送る。`afterResponse` で送るのはモデルのエラーだけにした。失敗した run では `afterRun` が呼ばれないため。pi-durable は失敗したリクエストを既定で 3 回までリトライし、`afterResponse` はそのたびに呼ばれるので、同じエラーが最大 4 回届く
+- steer と follow-up: Slack の本文が `!` で始まれば steer（作業中の run のツールのラウンドのあとに入り、その run の答えが両方に答える）、それ以外は follow-up にした。`afterRun` の hook があると、run が答えた時点で待っていた follow-up は次の run で始まる（`generation.js` の `answer()`）。Webhook は body の `whenBusy` で選ぶ
+- メンション: PO は確認や判断が要るとき、返信の先頭に `[ask]` を書く。セッション DO はこれを消し、最後にメンションしてきたユーザーへのメンション（`<@U…>`）を先頭に付ける。PO は長い報告では `[ask]` を末尾に書いたので、位置は問わない。`markdown_text` の中の `<@U…>` もメンションとして表示される。PO に返信のツールを持たせない理由は M13 と同じ
+- 確認結果（デプロイ先の Slack）: スレッドに `Hol1kgmg/pi-agent-test` と書くと、PO が `set_repository` を呼んで clone し、目標と完了の条件を `[ask]` で確かめてきた。目標を決めると、push と PR の作成（#12）まで通った。App を入れていないリポジトリ（`Hol1kgmg/pi-agent-filed`）では `set_repository` が失敗した。公開リポジトリなので clone はトークンなしで通る。`sleep 90` の途中に `!` 付きで送ると、返信は 1 回で両方に答えた。`!` なしで送ると、次の run の返信として届いた。`git push --force` はガードで止まり、PO は `[ask]` で確認を求めた
+- 分かったこと: App に `workflows` の権限がないので、`.github/workflows/` を変える push は拒否される。PO はテンプレートの取り込みからその差分だけを外した。Actions の設定（PR の作成の許可）を変える API も 403 になり、開発者が手で設定する。どちらも ADR 0002 で権限を絞った結果で、要件どおり。作業リポジトリの導入を簡単にする要件との関係は、必要になったら見直す
+- 作業リポジトリ: PO がスレッドから `owner/repo` を読み、ホスト側のツール `set_repository` を呼ぶ。コンテナ DO は App の JWT で `GET /repos/{owner}/{repo}/installation` を呼んでインストールを確かめ、リポジトリとインストール ID を保存する。Egress には `ctx.exports.Egress({ props })` で渡し、トークンはそのリポジトリだけに絞る。1 つの目標のリポジトリは 1 つで、決めたあとは変えられない。決める前の GitHub への要求には、トークンを付けない。secret の `GITHUB_REPOSITORY` と `GITHUB_INSTALLATION_ID` は使わなくなった
+- ガード（`src/guard.ts`）: requirements はコンテナの中の操作を縛らないので、コンテナの外で戻せないものと、snapshot にしかないブランチを消すものだけを `beforeTool` で止める。対象は `git push` の force（`--force`、`-f`、`--force-with-lease`、`+refspec`）とリモートのブランチの削除（`--delete`、`-d`、`:branch`）、api.github.com への `DELETE`、`/` と `/workspace` の `rm`。main への直接の push は止めない。`just test` で確かめる。正規表現なので、変数や `eval` を通した書き方はすり抜ける
+- デプロイ先でも、無操作のコンテナは `sleepAfter` なしで止まっていた（検証のあと、ダッシュボードで確かめた）。止まるまでの時間は測っていない
+- `agents/<repo>/` は作らなかった。リポジトリごとに変えたい指示もガードもまだない。基本の指示は本体に置き、リポジトリ固有の追記だけを置く形は M6 で決める
+- instructions は会話を作るときに `configure` で書くので、変更は新しいスレッドから効く
 
 ## 進め方
 
