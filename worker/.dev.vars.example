@@ -3,13 +3,11 @@ CLOUDFLARE_API_KEY=
 CLOUDFLARE_ACCOUNT_ID=
 # 32 文字以上。openssl rand -hex 32 などで作る
 WEBHOOK_TOKEN=
-# 任意。GitHub App（Contents と Pull requests の Read and write だけ）を作業リポジトリにだけインストールする
+# 任意。GitHub App（Contents と Pull requests の Read and write だけ）を作業リポジトリにだけインストールする。
+# リポジトリは目標ごとに PO が set_repository で決め、トークンはそのリポジトリだけに絞る
 GITHUB_APP_ID=
 # openssl pkcs8 -topk8 -nocrypt -in app.private-key.pem で PKCS#8 にした鍵。改行を含めたまま "..." で囲む
 GITHUB_APP_PRIVATE_KEY=
-GITHUB_INSTALLATION_ID=
-# owner/repo
-GITHUB_REPOSITORY=
 # Slack App の Basic Information → Signing Secret と、OAuth & Permissions → Bot User OAuth Token（xoxb-）
 SLACK_SIGNING_SECRET=
 SLACK_BOT_TOKEN=

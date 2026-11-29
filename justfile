@@ -108,6 +108,10 @@ docs *ARGS:
 worker-install:
     cd worker && npm ci
 
+# Run the worker's checks
+test:
+    cd worker && node --test src/*.test.ts
+
 # Run the Worker, DOs and the sandbox container locally (needs Docker)
 dev:
     cd worker && npx wrangler dev --port 8787

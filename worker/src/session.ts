@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness, type Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import { createAgentOptions, textOf } from "./agent";
+import { ASK, createAgentOptions, textOf } from "./agent";
 import { sandbox } from "./sandbox/env";
 
 /** While work can run, the alarm stays this far ahead, so an evicted instance is woken to resume it. */
@@ -46,16 +46,22 @@ export class Session extends DurableObject<Env> {
     harness.resume();
   }
 
-  async submit(goal: string, requestId: string, input: string, thread?: SlackThread): Promise<{ submissionId: number }> {
+  async submit(
+    goal: string,
+    requestId: string,
+    input: string,
+    whenBusy: "steer" | "followUp",
+    from?: { thread: SlackThread; user: string },
+  ): Promise<{ submissionId: number }> {
     if (this.#goal === undefined) {
-      await this.ctx.storage.put(thread ? { goal, slack: thread } : { goal });
+      await this.ctx.storage.put(from ? { goal, slack: from.thread, developer: from.user } : { goal });
       this.#goal = goal;
     }
     // Arm before admitting work: an instance that dies before `onWake` runs is still woken.
     await this.#arm({ ...this.#harness.wake(), active: true });
     const root = await this.#harness.root(BACKGROUND_CONTEXT);
     const submission = await root.submit(
-      { type: "input", content: input, requestId, whenBusy: "followUp" },
+      { type: "input", content: input, requestId, whenBusy },
       BACKGROUND_CONTEXT,
     );
     return { submissionId: submission.id };
@@ -75,6 +81,11 @@ export class Session extends DurableObject<Env> {
   async #reply(text: string): Promise<void> {
     const thread = await this.ctx.storage.get<SlackThread>("slack");
     if (thread === undefined || text === "") return;
+    // The model is told to lead with the marker, but puts it after a long report too.
+    if (text.includes(ASK)) {
+      const developer = await this.ctx.storage.get<string>("developer");
+      text = `${developer ? `<@${developer}> ` : ""}${text.replaceAll(ASK, "").trim()}`;
+    }
     const response = await fetch("https://slack.com/api/chat.postMessage", {
       method: "POST",
       headers: { authorization: `Bearer ${this.env.SLACK_BOT_TOKEN}`, "content-type": "application/json; charset=utf-8" },
